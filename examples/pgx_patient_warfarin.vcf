@@ -1,0 +1,24 @@
+##fileformat=VCFv4.2
+##source=ChatClinic-PGx-demo
+##reference=GRCh37
+##fileDate=20260615
+##comment=Synthetic PGx demo patient (anticoagulation). Genotypes are fictional, but every variant is a real CPIC Level A pharmacogenomic variant (GRCh37 coordinates verified against Ensembl). Profile: CYP2C9 poor metabolizer (*3/*3) + VKORC1 -1639 -> high warfarin sensitivity; CYP2C19 intermediate -> clopidogrel.
+##contig=<ID=1>
+##contig=<ID=7>
+##contig=<ID=10>
+##contig=<ID=12>
+##contig=<ID=13>
+##contig=<ID=16>
+##FILTER=<ID=PASS,Description="All filters passed">
+##INFO=<ID=GENE,Number=1,Type=String,Description="PGx gene symbol">
+##INFO=<ID=STAR,Number=1,Type=String,Description="Star allele / PGx designation defined by the ALT allele">
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	DEMO_WARFARIN
+1	97915614	rs3918290	C	T	.	PASS	GENE=DPYD;STAR=*2A	GT	0/0
+7	99270539	rs776746	T	C	.	PASS	GENE=CYP3A5;STAR=*3	GT	0/0
+10	96521657	rs12248560	C	T	.	PASS	GENE=CYP2C19;STAR=*17	GT	0/0
+10	96541616	rs4244285	G	A	.	PASS	GENE=CYP2C19;STAR=*2	GT	0/1
+10	96741053	rs1057910	A	C	.	PASS	GENE=CYP2C9;STAR=*3	GT	1/1
+12	21331549	rs4149056	T	C	.	PASS	GENE=SLCO1B1;STAR=*5	GT	0/0
+13	48619855	rs116855232	C	T	.	PASS	GENE=NUDT15;STAR=*3	GT	0/0
+16	31107689	rs9923231	C	T	.	PASS	GENE=VKORC1;STAR=-1639G>A	GT	1/1

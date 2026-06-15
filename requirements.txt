@@ -13,3 +13,8 @@ torch==2.5.1
 torchvision==0.20.1
 transformers==4.57.6
 vllm==0.18.1
+
+# Pharmacogenomics external-server integration: MCP client SDK + BioMCP server.
+# Spawned over stdio by the backend (no separate server process for collaborators).
+mcp>=1.0
+biomcp-cli

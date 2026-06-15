@@ -280,11 +280,73 @@ class AnalysisChatRequest(BaseChatRequest):
     analysis: AnalysisResponse
 
 
+class PgxRequest(BaseModel):
+    """Request for pharmacogenomic detection + external CPIC/PharmGKB lookup."""
+    vcf_path: str = Field(..., description="Absolute path to the input VCF or VCF.gz")
+    build: Optional[str] = Field(default=None, description="Genome build: grch37 or grch38. Auto-inferred when omitted.")
+    lookup: bool = Field(default=True, description="Whether to query the external PGx server (BioMCP) for CPIC guidance.")
+
+
+class PgxRecommendation(BaseModel):
+    """A phenotype-specific CPIC dosing recommendation matched to the patient."""
+    gene: str
+    drug: str
+    phenotype: str
+    activity_score: Optional[str] = None
+    recommendation: str
+    classification: Optional[str] = None
+
+
+class PgxFinding(BaseModel):
+    """One pharmacogenomic variant detected in the VCF."""
+    rsid: str
+    gene: str
+    star_allele: str
+    defining_change: Optional[str] = None
+    function: Optional[str] = None
+    genotype: str
+    zygosity: str
+    diplotype: str
+    phenotype: Optional[str] = None
+    actionable: bool
+    cpic_level: Optional[str] = None
+    drugs: list[str] = []
+    phenotype_hint: Optional[str] = None
+    recommendations: list[PgxRecommendation] = []
+
+
+class PgxGuidance(BaseModel):
+    """CPIC interaction summary for one gene-drug pair, fetched via the MCP server."""
+    gene: str
+    drug: str
+    ok: bool
+    cpic_level: Optional[str] = None
+    pgx_testing: Optional[str] = None
+    error: Optional[str] = None
+
+
+class PgxResult(BaseModel):
+    """Detection + external-server enrichment result for a VCF."""
+    tool: str = "pgx_detect_tool"
+    build: str
+    build_source: str
+    detected: list[PgxFinding] = []
+    actionable_genes: list[str] = []
+    gene_drug_queries: list[dict[str, str]] = []
+    cpic_guidance: list[PgxGuidance] = []
+    cpic_source: Optional[str] = None
+    cpic_available: bool = True
+    cpic_note: Optional[str] = None
+    assumption: Optional[str] = None
+    summary: str
+
+
 class AnalysisChatResponse(BaseChatResponse):
     analysis: Optional[AnalysisResponse] = None
     plink_result: Optional[PlinkResponse] = None
     liftover_result: Optional[GatkLiftoverVcfResponse] = None
     ldblockshow_result: Optional[LDBlockShowResponse] = None
+    pgx_result: Optional[PgxResult] = None
 
 
 class RawQcFacts(BaseModel):

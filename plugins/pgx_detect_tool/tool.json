@@ -1,0 +1,96 @@
+{
+  "name": "pgx_detect_tool",
+  "entrypoint": "plugins.pgx_detect_tool.logic:run",
+  "description": "Detect actionable pharmacogenomic (PGx) variants in a VCF by matching against a curated CPIC Level A dictionary, infer a simple diplotype from genotype, and emit gene-drug queries for the external PGx server (BioMCP / CPIC / PharmGKB).",
+  "task": "pharmacogenomics-detection",
+  "modality": "genomics",
+  "approval_required": false,
+  "source": "internal",
+  "routing": {
+    "trigger_keywords": [
+      "pgx",
+      "pharmacogenomics",
+      "pharmacogenomic",
+      "약물유전체"
+    ],
+    "execution_intents": [
+      "run",
+      "execute",
+      "detect",
+      "use",
+      "실행",
+      "돌려",
+      "검출",
+      "사용"
+    ],
+    "requires_source_vcf": true,
+    "question_argument": "none",
+    "result_slot": "pgx_result",
+    "execution_mode": "direct_endpoint"
+  },
+  "orchestration": {
+    "tool_kind": "execution",
+    "default_stage": "post-annotation",
+    "depends_on": [],
+    "consumes": [
+      "vcf_path"
+    ],
+    "produces": [
+      "pgx_result",
+      "gene_drug_queries"
+    ],
+    "priority": 70,
+    "on_demand": true
+  },
+  "runtime": {
+    "host_compatible": [
+      "cpu"
+    ],
+    "requires_gpu": false,
+    "allow_cpu_fallback": true,
+    "estimated_runtime_sec": 2
+  },
+  "direct_chat": {
+    "source_type": "vcf",
+    "endpoint": "pgx",
+    "argument_mode": "key_value",
+    "requested_view": "pgx",
+    "studio": {
+      "renderer": "pgx"
+    },
+    "result_kind": "pgx_result",
+    "source_types": [
+      "vcf"
+    ]
+  },
+  "help": {
+    "summary": "Scan the active VCF for actionable CPIC Level A pharmacogenomic variants, report diplotypes, and prepare gene-drug lookups for the external PGx server.",
+    "modes": [
+      {
+        "name": "run",
+        "description": "Match the current VCF against the curated PGx dictionary and infer diplotypes."
+      }
+    ],
+    "options": [
+      {
+        "name": "build",
+        "type": "string",
+        "required": false,
+        "description": "Genome build of the VCF: grch37 or grch38. Auto-inferred from the VCF header when omitted."
+      }
+    ],
+    "examples": [
+      "@pgx",
+      "@pgx help",
+      "@pgx build=grch38"
+    ],
+    "notes": [
+      "Detection is deterministic (coordinate match + genotype); the drug recommendations come live from the external PGx server (BioMCP / CPIC / PharmGKB).",
+      "Uses a single-defining-SNP model and covers the curated CPIC Level A variant set only; it is not a full star-allele caller.",
+      "Uses the active VCF source by default."
+    ]
+  },
+  "source_types": [
+    "vcf"
+  ]
+}

@@ -1671,12 +1671,13 @@ button {
 
 .studioGrid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 12px;
 }
 
 .studioCard {
   min-height: 110px;
+  min-width: 0;
   padding: 18px;
   border-radius: 22px;
   text-align: left;
@@ -1684,6 +1685,7 @@ button {
   gap: 8px;
   color: var(--ink);
   border: 1px solid rgba(31, 35, 41, 0.08);
+  overflow: hidden;
 }
 
 .studioCard:nth-child(1) {
@@ -1742,6 +1744,13 @@ button {
 .studioCard span,
 .studioHint {
   font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.studioCard strong,
+.studioCard span {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  hyphens: auto;
 }
 
 .studioCard span {
@@ -2520,4 +2529,150 @@ button {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 14px;
+}
+
+/* Pharmacogenomics (PGx) Studio card */
+.pgxFindingList {
+  display: grid;
+  gap: 14px;
+}
+
+.pgxVariantCard {
+  padding: 14px 16px;
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  background: var(--paper-alt);
+  display: grid;
+  gap: 10px;
+}
+
+.pgxVariantHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pgxGene {
+  font-weight: 700;
+  font-size: 1.05rem;
+  color: var(--accent);
+  letter-spacing: 0.01em;
+}
+
+.pgxDiplotype {
+  font-family: "SFMono-Regular", Menlo, monospace;
+  font-size: 0.92rem;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(34, 63, 88, 0.08);
+  color: var(--accent);
+}
+
+.pgxBadge {
+  margin-left: auto;
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 4px 12px;
+  border-radius: 999px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.pgxBadge.sev-high {
+  background: rgba(139, 30, 30, 0.12);
+  color: #8b1e1e;
+}
+
+.pgxBadge.sev-mid {
+  background: rgba(143, 90, 27, 0.16);
+  color: var(--warn);
+}
+
+.pgxBadge.sev-low {
+  background: rgba(36, 93, 61, 0.14);
+  color: var(--good);
+}
+
+.pgxSub {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.pgxRecStack {
+  display: grid;
+  gap: 8px;
+}
+
+.pgxRec {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #fffdfa;
+  border-left: 4px solid var(--line);
+}
+
+.pgxRec.sev-high {
+  border-left-color: #8b1e1e;
+  background: rgba(139, 30, 30, 0.05);
+}
+
+.pgxRec.sev-mid {
+  border-left-color: var(--warn);
+  background: rgba(143, 90, 27, 0.05);
+}
+
+.pgxRec.sev-low {
+  border-left-color: var(--accent);
+}
+
+.pgxRecTop {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pgxRecText,
+.pgxSub {
+  overflow-wrap: anywhere;
+}
+
+.pgxRecDrug {
+  font-weight: 700;
+  text-transform: capitalize;
+  color: var(--ink);
+}
+
+.pgxRecClass {
+  margin-left: auto;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.pgxRecClass.sev-high {
+  color: #8b1e1e;
+}
+
+.pgxRecClass.sev-mid {
+  color: var(--warn);
+}
+
+.pgxRecClass.sev-low {
+  color: var(--muted);
+}
+
+.pgxRecText {
+  color: var(--ink);
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.pgxNoRec {
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-style: italic;
 }

@@ -20,6 +20,7 @@ export type StudioRendererBuilderArgs = {
   qqmanResultForStudio: any;
   samtoolsResultForStudio: any;
   snpeffResultForStudio: any;
+  pgxResultForStudio: any;
   plinkResultForStudio: any;
   liftoverResultForStudio: any;
   ldblockshowResultForStudio: any;

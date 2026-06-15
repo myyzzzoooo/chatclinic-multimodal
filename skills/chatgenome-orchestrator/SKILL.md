@@ -38,6 +38,7 @@ Upload a source file to get started. Supported formats: DICOM images, PNG/JPG/TI
 - `@snpeff [genome=GRCh38.mane.1.2.105]` — Run local SnpEff variant annotation
 - `@plink [mode=qc|score]` — PLINK 2 QC or PRS scoring
 - `@ldblockshow chr:start:end` — LD heatmap for a genomic region
+- `@pgx [build=grch37|grch38] [lookup=false]` — Pharmacogenomics: detect CPIC Level A variants, infer diplotypes, and fetch live CPIC/PharmGKB guidance from the external BioMCP server (MCP)
 - Auto: QC Summary, Annotation, ClinVar Review, VEP Consequence, Candidate Ranking, ROH Analysis, CADD/REVEL Enrichment, Grounded Summary
 
 **FASTQ / BAM / SAM (Raw Sequencing QC)**
@@ -127,6 +128,7 @@ Later tools should include:
 - Use `clinical_coverage_tool` to summarize annotation completeness.
 - Use `filtering_view_tool` to populate filtering/triage overview metrics for the variant table.
 - Use `symbolic_alt_tool` to split symbolic ALT records into a dedicated review path.
+- Use `pgx_detect_tool` when the user explicitly asks about pharmacogenomics, drug response, drug dosing, or `@pgx`. It deterministically matches the VCF against a curated CPIC Level A variant dictionary, infers diplotypes from genotypes, and emits gene-drug queries; the clinical guidance itself is fetched live from the external BioMCP MCP server (CPIC/PharmGKB), never invented locally. Keep detection (deterministic) and recommendation (external) separated, and surface the single-defining-SNP assumption.
 - Chat should refer to tool outputs and Studio summaries as the trusted state.
 - If a tool fails, preserve the prior direct implementation as fallback until migration is complete.
 

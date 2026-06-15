@@ -29,6 +29,7 @@ const STUDIO_RENDERER_METADATA: Record<string, { requestedViews?: string[]; resu
   plink: { requestedViews: ["plink"], resultKinds: ["plink_result"] },
   liftover: { requestedViews: ["liftover"], resultKinds: ["liftover_result"] },
   ldblockshow: { requestedViews: ["ldblockshow"], resultKinds: ["ldblockshow_result"] },
+  pgx: { requestedViews: ["pgx"], resultKinds: ["pgx_result"] },
   candidates: { requestedViews: ["candidates"] },
   acmg: { requestedViews: ["acmg"] },
   table: { requestedViews: ["table"] },

@@ -612,6 +612,7 @@ type StudioView =
   | "qqman"
   | "samtools"
   | "snpeff"
+  | "pgx"
   | "plink"
   | "liftover"
   | "ldblockshow"
@@ -1321,6 +1322,7 @@ export default function Page() {
   const [directSamtoolsResult, setDirectSamtoolsResult] = useState<RawQcResponse["samtools_result"] | null>(null);
   const [directPlinkResult, setDirectPlinkResult] = useState<AnalysisResponse["plink_result"] | null>(null);
   const [directSnpeffResult, setDirectSnpeffResult] = useState<AnalysisResponse["snpeff_result"] | null>(null);
+  const [directPgxResult, setDirectPgxResult] = useState<any>(null);
   const [directLdblockshowResult, setDirectLdblockshowResult] = useState<AnalysisResponse["ldblockshow_result"] | null>(null);
   const [directQqmanResult, setDirectQqmanResult] = useState<RPlotResponse | null>(null);
   const [directPrsPrepResult, setDirectPrsPrepResult] = useState<PrsPrepResponse | null>(null);
@@ -1667,12 +1669,14 @@ export default function Page() {
       setDirectLiftoverResult(null);
       setDirectPlinkResult(null);
       setDirectSnpeffResult(null);
+      setDirectPgxResult(null);
       setDirectLdblockshowResult(null);
     } else if (guessedSourceType === "vcf") {
       setAnalysis(null);
       setDirectLiftoverResult(null);
       setDirectPlinkResult(null);
       setDirectSnpeffResult(null);
+      setDirectPgxResult(null);
       setDirectLdblockshowResult(null);
     } else if (guessedSourceType === "raw_qc") {
       setRawQcAnalysis(null);
@@ -2251,6 +2255,40 @@ export default function Page() {
           `- Genome: ${payload?.genome || "unknown"}\n` +
           `- Parsed preview records: ${payload?.parsed_records?.length ?? 0}\n` +
           `- Output: ${payload?.output_path || "n/a"}`,
+      });
+      return;
+    }
+
+    if (alias === "pgx" && preAnalysisSource.source_type === "vcf") {
+      const lookupOption = String(options.lookup ?? "").trim().toLowerCase();
+      const lookup = !["0", "false", "no", "off"].includes(lookupOption);
+      const response = await fetch(`${apiBase.replace(/\/$/, "")}/api/v1/pgx/run`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          vcf_path: preAnalysisSource.source_path,
+          build: options.build || null,
+          lookup,
+        }),
+      });
+      if (!response.ok) {
+        throw new Error(await response.text());
+      }
+      const payload = await response.json();
+      setDirectPgxResult(payload ?? null);
+      activateStudioFromPayload({ result_kind: "pgx_result" }, "pgx", "vcf");
+      setStatus(toolReadyStatus(alias, remainder));
+      const genes: string[] = payload?.actionable_genes ?? [];
+      const okGuidance = (payload?.cpic_guidance ?? []).filter((g: any) => g.ok).length;
+      addMessage({
+        role: "assistant",
+        content:
+          `Pharmacogenomics (PGx) review complete for the current VCF (build ${payload?.build || "unknown"}).\n\n` +
+          `- Actionable genes: ${genes.length ? genes.join(", ") : "none"}\n` +
+          `- Variants detected: ${payload?.detected?.length ?? 0}\n` +
+          (payload?.cpic_available
+            ? `- CPIC guidance retrieved (live via MCP): ${okGuidance} gene-drug pair(s)\n\nSee the PGx Studio card for diplotypes and CPIC guidance.`
+            : `- External CPIC lookup unavailable: ${payload?.cpic_note || "no network"}\n\nDiplotypes were detected locally; see the PGx Studio card.`),
       });
       return;
     }
@@ -3698,7 +3736,7 @@ export default function Page() {
               if (v === "rawqc" || v === "samtools") return "raw_qc";
               if (v === "sumstats" || v === "qqman" || v === "prs_prep") return "summary_stats";
               if (v === "text") return "text";
-              if (["qc", "candidates", "clinvar", "annotations", "roh", "vep", "coverage", "symbolic", "table", "liftover", "snpeff", "plink", "ldblockshow", "igv"].includes(v)) return "vcf";
+              if (["qc", "candidates", "clinvar", "annotations", "roh", "vep", "coverage", "symbolic", "table", "liftover", "snpeff", "pgx", "plink", "ldblockshow", "igv"].includes(v)) return "vcf";
             }
             return attachedSourceType;
           })(),
@@ -4246,6 +4284,7 @@ export default function Page() {
       .slice(0, 8);
   }, [analysis]);
   const snpeffResultForStudio = analysis?.snpeff_result ?? directSnpeffResult;
+  const pgxResultForStudio = directPgxResult;
   const plinkResultForStudio = analysis?.plink_result ?? directPlinkResult;
   const liftoverResultForStudio = analysis?.liftover_result ?? directLiftoverResult;
   const ldblockshowResultForStudio = analysis?.ldblockshow_result ?? directLdblockshowResult;
@@ -4265,6 +4304,7 @@ export default function Page() {
       prsPrepResultForStudio ||
       qqmanResultForStudio ||
       snpeffResultForStudio ||
+      pgxResultForStudio ||
       plinkResultForStudio ||
       liftoverResultForStudio ||
       ldblockshowResultForStudio ||
@@ -4286,6 +4326,7 @@ export default function Page() {
           { id: "qc" as StudioView, title: "QC Summary", subtitle: "PASS, Ti/Tv, GT quality" },
           ...(liftoverResultForStudio ? [{ id: "liftover" as StudioView, title: "LiftOver Review", subtitle: "Genome build conversion result" }] : []),
           ...(snpeffResultForStudio ? [{ id: "snpeff" as StudioView, title: "SnpEff Review", subtitle: "Local effect annotation preview" }] : []),
+          ...(pgxResultForStudio ? [{ id: "pgx" as StudioView, title: "Pharmacogenomics", subtitle: "PGx diplotypes + CPIC guidance (MCP)" }] : []),
           ...(plinkResultForStudio ? [{ id: "plink" as StudioView, title: "PLINK", subtitle: "QC command runner and result review" }] : []),
           ...(ldblockshowResultForStudio ? [{ id: "ldblockshow" as StudioView, title: "LD Block Review", subtitle: "Locus-level LD heatmap" }] : []),
           ...(hasCandidates ? [{ id: "candidates" as StudioView, title: "Candidate Variants", subtitle: "Ranked review shortlist" }] : []),
@@ -4318,6 +4359,7 @@ export default function Page() {
           { id: "qc" as StudioView, title: "QC Summary", subtitle: "PASS, Ti/Tv, GT quality" },
           ...(liftoverResultForStudio ? [{ id: "liftover" as StudioView, title: "LiftOver Review", subtitle: "Genome build conversion result" }] : []),
           ...(snpeffResultForStudio ? [{ id: "snpeff" as StudioView, title: "SnpEff Review", subtitle: "Local effect annotation preview" }] : []),
+          ...(pgxResultForStudio ? [{ id: "pgx" as StudioView, title: "Pharmacogenomics", subtitle: "PGx diplotypes + CPIC guidance (MCP)" }] : []),
           ...(plinkResultForStudio ? [{ id: "plink" as StudioView, title: "PLINK", subtitle: "QC command runner and result review" }] : []),
           ...(ldblockshowResultForStudio ? [{ id: "ldblockshow" as StudioView, title: "LD Block Review", subtitle: "Locus-level LD heatmap" }] : []),
           ...(hasCandidates ? [{ id: "candidates" as StudioView, title: "Candidate Variants", subtitle: "Ranked review shortlist" }] : []),
@@ -4431,6 +4473,7 @@ export default function Page() {
     if (!analysis && !rawQcAnalysis) {
       if (samtoolsResultForStudio) cards.push({ id: "samtools" as StudioView, title: "Samtools Review", subtitle: "Alignment QC summary" });
       if (snpeffResultForStudio) cards.push({ id: "snpeff" as StudioView, title: "SnpEff Review", subtitle: "Local effect annotation preview" });
+      if (pgxResultForStudio) cards.push({ id: "pgx" as StudioView, title: "Pharmacogenomics", subtitle: "PGx diplotypes + CPIC guidance (MCP)" });
       if (plinkResultForStudio) cards.push({ id: "plink" as StudioView, title: "PLINK", subtitle: "QC command runner and result review" });
       if (liftoverResultForStudio) cards.push({ id: "liftover" as StudioView, title: "LiftOver Review", subtitle: "Genome build conversion result" });
       if (ldblockshowResultForStudio) cards.push({ id: "ldblockshow" as StudioView, title: "LD Block Review", subtitle: "Locus-level LD heatmap" });
@@ -4458,6 +4501,7 @@ export default function Page() {
     qqmanResultForStudio,
     samtoolsResultForStudio,
     snpeffResultForStudio,
+    pgxResultForStudio,
     plinkResultForStudio,
     liftoverResultForStudio,
     ldblockshowResultForStudio,

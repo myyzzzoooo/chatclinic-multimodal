@@ -39,6 +39,7 @@ ChatClinic is a three-panel workspace: **Sources**, **Chat**, and **Studio**.
 | `@snpeff [genome=...]` | Run local SnpEff variant annotation | VCF |
 | `@plink [mode=qc\|score]` | PLINK 2 QC or PRS scoring | VCF |
 | `@ldblockshow chr:start:end` | LD heatmap for a genomic region | VCF |
+| `@pgx [build=...] [lookup=false]` | Pharmacogenomics: detect CPIC variants → live CPIC/PharmGKB guidance via external BioMCP (MCP) | VCF |
 | `@samtools [mode=qc]` | samtools flagstat / stats / idxstats | FASTQ/BAM/SAM |
 | `@qqman` | Manhattan plot + QQ plot | Summary statistics |
 | `@prs_prep` | Build check, harmonization, score-file preparation | Summary statistics |

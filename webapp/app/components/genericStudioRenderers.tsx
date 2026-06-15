@@ -6,6 +6,111 @@ import remarkGfm from "remark-gfm";
 
 import { type StudioRendererBuilderArgs, type StudioRendererRegistry } from "./studioRendererTypes";
 
+function pgxClassSeverity(classification?: string): string {
+  const c = (classification || "").toLowerCase();
+  if (c === "strong") return "sev-high";
+  if (c === "moderate") return "sev-mid";
+  return "sev-low";
+}
+
+function pgxPhenotypeSeverity(phenotype?: string): string {
+  const p = (phenotype || "").toLowerCase();
+  if (p.includes("poor")) return "sev-high";
+  if (p.includes("intermediate") || p.includes("decreased") || p.includes("rapid") || p.includes("ultrarapid")) {
+    return "sev-mid";
+  }
+  return "sev-low";
+}
+
+function PgxReviewCard({
+  result,
+  components,
+}: {
+  result: any;
+  components: StudioRendererBuilderArgs["components"];
+}) {
+  const { StudioMetricGrid, StudioSimpleList, WarningListCard } = components;
+  const findings = (result.detected ?? []).filter((f: any) => f.actionable);
+  return (
+    <section className="notebookPanel studioCanvasPanel">
+      <div className="notebookHeader"><h2>Pharmacogenomics (PGx)</h2></div>
+      <div className="studioCanvasBody">
+        <StudioMetricGrid
+          items={[
+            { label: "Build", value: result.build, tone: "neutral" },
+            { label: "Actionable genes", value: String(result.actionable_genes?.length ?? 0), tone: "good" },
+            { label: "Variants detected", value: String(result.detected?.length ?? 0) },
+            {
+              label: "CPIC source",
+              value: result.cpic_available ? "BioMCP (live)" : "unavailable",
+              tone: result.cpic_available ? "good" : "warn",
+            },
+          ]}
+        />
+
+        <h3>Gene findings &amp; dosing guidance</h3>
+        {findings.length ? (
+          <div className="pgxFindingList">
+            {findings.map((finding: any, idx: number) => (
+              <article key={`${finding.gene}-${finding.rsid}-${idx}`} className="pgxVariantCard">
+                <div className="pgxVariantHead">
+                  <span className="pgxGene">{finding.gene}</span>
+                  <span className="pgxDiplotype">{finding.diplotype}</span>
+                  {finding.phenotype ? (
+                    <span className={`pgxBadge ${pgxPhenotypeSeverity(finding.phenotype)}`}>{finding.phenotype}</span>
+                  ) : null}
+                </div>
+                <div className="pgxSub">
+                  {finding.rsid} · {finding.zygosity}
+                  {finding.function ? ` · ${finding.function}` : ""}
+                </div>
+                {(finding.recommendations ?? []).length ? (
+                  <div className="pgxRecStack">
+                    {finding.recommendations.map((rec: any, rIdx: number) => (
+                      <div key={`${rec.drug}-${rIdx}`} className={`pgxRec ${pgxClassSeverity(rec.classification)}`}>
+                        <div className="pgxRecTop">
+                          <span className="pgxRecDrug">{rec.drug}</span>
+                          {rec.classification ? (
+                            <span className={`pgxRecClass ${pgxClassSeverity(rec.classification)}`}>CPIC {rec.classification}</span>
+                          ) : null}
+                        </div>
+                        <div className="pgxRecText">{rec.recommendation}</div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="pgxNoRec">
+                    No phenotype-matched CPIC dosing recommendation{finding.phenotype ? ` for ${finding.phenotype}` : ""}.
+                  </div>
+                )}
+              </article>
+            ))}
+          </div>
+        ) : (
+          <p className="emptyState">No actionable pharmacogenomic variants were detected.</p>
+        )}
+
+        <h3>CPIC interaction levels</h3>
+        <StudioSimpleList
+          items={(result.cpic_guidance ?? []).map((guidance: any) => ({
+            label: `${guidance.gene} + ${guidance.drug}`,
+            detail: guidance.ok
+              ? `CPIC level ${guidance.cpic_level ?? "?"}${guidance.pgx_testing && guidance.pgx_testing !== "-" ? ` · ${guidance.pgx_testing}` : ""}`
+              : (guidance.error ?? "lookup failed"),
+          }))}
+          emptyLabel="No external CPIC guidance was retrieved."
+        />
+        {!result.cpic_available ? (
+          <WarningListCard warnings={[result.cpic_note ?? "External CPIC/PharmGKB lookup unavailable."]} />
+        ) : null}
+        <p className="resultNote">
+          {result.cpic_source ? `Source: ${result.cpic_source}. ${result.assumption ?? ""}` : (result.assumption ?? "")}
+        </p>
+      </div>
+    </section>
+  );
+}
+
 function TextMarkdownCard({
   apiBase,
   textAnalysis,
@@ -90,6 +195,7 @@ export function buildGenericStudioRendererRegistry({
   qqmanResultForStudio,
   samtoolsResultForStudio,
   snpeffResultForStudio,
+  pgxResultForStudio,
   liftoverResultForStudio,
   ldblockshowResultForStudio,
   summaryStatsGridRows,
@@ -260,6 +366,8 @@ export function buildGenericStudioRendererRegistry({
       analysis || snpeffResultForStudio ? (
         <section className="notebookPanel studioCanvasPanel"><div className="notebookHeader"><h2>SnpEff Review</h2></div><div className="studioCanvasBody">{snpeffResultForStudio ? <><StudioMetricGrid items={[{ label: "Genome DB", value: snpeffResultForStudio.genome, tone: "good" }, { label: "Preview rows", value: String(snpeffResultForStudio.parsed_records.length) }, { label: "Tool", value: snpeffResultForStudio.tool }]} /><div className="resultList">{snpeffResultForStudio.parsed_records.map((record: any, index: number) => <article key={`${record.contig}-${record.pos_1based}-${record.alt}-${index}`} className="resultListItem resultListStatic"><strong>{record.contig}:{record.pos_1based} {record.ref}&gt;{record.alt}</strong><span>{record.ann.length ? record.ann.slice(0, 2).map((ann: any) => `${ann.gene_name || "Unknown"} | ${ann.annotation} | ${ann.impact} | ${ann.hgvs_c || "."} | ${ann.hgvs_p || "."}`).join(" || ") : "No parsed ANN entries"}</span></article>)}</div><ArtifactLinksRow items={[{ label: "Open annotated VCF", href: `file://${snpeffResultForStudio.output_path}` }]} /></> : <p className="emptyState">No auxiliary SnpEff result is available for the current analysis.</p>}</div></section>
       ) : null,
+    pgx: () =>
+      pgxResultForStudio ? <PgxReviewCard result={pgxResultForStudio} components={components} /> : null,
     liftover: () =>
       analysis || liftoverResultForStudio ? (
         <section className="notebookPanel studioCanvasPanel"><div className="notebookHeader"><h2>LiftOver Review</h2></div><div className="studioCanvasBody">{liftoverResultForStudio ? <><StudioMetricGrid items={[{ label: "Source build", value: liftoverResultForStudio.source_build ?? "unknown", tone: "neutral" }, { label: "Target build", value: liftoverResultForStudio.target_build ?? "unknown", tone: "good" }, { label: "Lifted records", value: String(liftoverResultForStudio.lifted_record_count ?? 0), tone: "good" }, { label: "Rejected records", value: String(liftoverResultForStudio.rejected_record_count ?? 0), tone: "neutral" }, { label: "Warnings", value: String(liftoverResultForStudio.warnings.length), tone: "neutral" }, { label: "Tool", value: liftoverResultForStudio.tool, tone: "neutral" }]} /><div className="resultList">{liftoverResultForStudio.parsed_records.length ? liftoverResultForStudio.parsed_records.map((record: any, index: number) => <article key={`${record.contig}-${record.pos_1based}-${index}`} className="resultListItem resultListStatic"><strong>{record.contig}:{record.pos_1based} {record.ref}&gt;{record.alts.join(",")}</strong><span>Lifted preview record</span></article>) : <p className="emptyState">No lifted preview records are available for this result.</p>}{liftoverResultForStudio.warnings.length ? liftoverResultForStudio.warnings.map((warning: string, index: number) => <article key={`liftover-warning-${index}`} className="resultListItem resultListStatic"><strong>Warning {index + 1}</strong><span>{warning}</span></article>) : null}</div><ArtifactLinksRow items={[{ label: "Open lifted VCF", href: `${apiBase.replace(/\/$/, "")}/api/v1/files?path=${encodeURIComponent(liftoverResultForStudio.output_path)}` }, { label: "Open reject VCF", href: `${apiBase.replace(/\/$/, "")}/api/v1/files?path=${encodeURIComponent(liftoverResultForStudio.reject_path)}` }]} /></> : <p className="emptyState">No liftover result is available for the current analysis.</p>}</div></section>

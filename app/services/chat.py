@@ -70,6 +70,9 @@ from plugins.snpeff_execution_tool.logic import run_snpeff
 from plugins.vcf_interpretation_tool.logic import execute as run_vcf_interpretation
 from plugins.vcf_qc_tool.logic import summarize_vcf
 from plugins.vcf_review_tool.logic import execute as run_vcf_review
+from plugins.pgx_detect_tool.logic import detect_pgx
+from app.services.pgx_mcp import enrich_detection, PgxMcpError
+from app.models import PgxResult
 
 OPENAI_TIMEOUT_SECONDS = float(os.getenv("OPENAI_TIMEOUT_SECONDS", "45"))
 
@@ -1667,6 +1670,114 @@ def _execute_analysis_direct_vcf_review(
     )
 
 
+def run_pgx_analysis(vcf_path: str, *, build: str | None = None, lookup: bool = True) -> PgxResult:
+    """Detect PGx variants in a VCF and (optionally) enrich with external CPIC guidance.
+
+    Detection is deterministic and always runs; the external BioMCP lookup is
+    best-effort — if the server is unreachable (e.g. no network) the result is
+    still returned with ``cpic_available=False`` and a note, rather than failing.
+    """
+    detection = detect_pgx(vcf_path, build=build)
+    if lookup:
+        try:
+            detection = enrich_detection(detection)
+            detection["cpic_available"] = True
+        except PgxMcpError as exc:
+            detection["cpic_guidance"] = []
+            detection["cpic_source"] = None
+            detection["cpic_available"] = False
+            detection["cpic_note"] = str(exc)
+    else:
+        detection["cpic_available"] = False
+        detection["cpic_note"] = "External PGx lookup skipped (lookup=false)."
+    return PgxResult(**detection)
+
+
+def _format_pgx_answer(result: PgxResult) -> str:
+    if not result.actionable_genes:
+        return (
+            f"No actionable pharmacogenomic variants were detected in the current VCF "
+            f"(build {result.build}; scanned the curated CPIC Level A dictionary). "
+            f"Note: {result.assumption or 'single-defining-SNP model'}."
+        )
+
+    # Per-gene CPIC level lookup (for genes without a phenotype-matched recommendation).
+    level_by_gene_drug: dict[tuple[str, str], str] = {}
+    for item in result.cpic_guidance:
+        if item.ok and item.cpic_level:
+            level_by_gene_drug[(item.gene, item.drug.lower())] = item.cpic_level
+
+    lines = [
+        f"**Pharmacogenomics (PGx) review — {result.build}**",
+        "",
+        f"Detected {len(result.actionable_genes)} actionable gene(s): {', '.join(result.actionable_genes)}.",
+        "",
+    ]
+    for finding in result.detected:
+        if not finding.actionable:
+            continue
+        pheno = f", {finding.phenotype}" if finding.phenotype else ""
+        lines.append(
+            f"- **{finding.gene} {finding.diplotype}**{pheno} "
+            f"({finding.rsid}) — {finding.function or 'altered function'}."
+        )
+        if finding.recommendations:
+            for rec in finding.recommendations:
+                tag = f" (CPIC {rec.classification})" if rec.classification else ""
+                lines.append(f"  - **{rec.drug}** → {rec.recommendation}{tag}")
+        else:
+            # No phenotype-matched dosing text; fall back to the CPIC level signal.
+            levels = sorted(
+                {
+                    f"{drug} (CPIC {level_by_gene_drug[(finding.gene, drug.lower())]})"
+                    for drug in finding.drugs
+                    if (finding.gene, drug.lower()) in level_by_gene_drug
+                }
+            )
+            if levels:
+                lines.append(f"  - CPIC-actionable: {', '.join(levels)}")
+
+    if result.cpic_available:
+        lines += [
+            "",
+            f"_CPIC guidance retrieved live from {result.cpic_source}. "
+            f"{result.assumption or ''}. Confirm with a clinician before any prescribing change._",
+        ]
+    else:
+        lines += [
+            "",
+            f"_External CPIC/PharmGKB lookup unavailable: {(result.cpic_note or 'no network').rstrip('.')}. "
+            "Diplotypes below are from local detection only._",
+        ]
+    return "\n".join(lines)
+
+
+def _execute_analysis_direct_pgx(
+    payload: AnalysisChatRequest,
+    tool_request: dict[str, object],
+    direct_chat: dict[str, Any],
+    options: dict[str, str],
+) -> AnalysisChatResponse:
+    del tool_request
+    source_vcf_path = payload.analysis.source_vcf_path
+    if not source_vcf_path:
+        return _analysis_tool_response(
+            "The current analysis context does not include a source VCF path, so PGx detection cannot be run from this chat turn.",
+            used_fallback=True,
+            used_tools=["pgx_detect_tool"],
+        )
+
+    lookup = str(options.get("lookup", "")).strip().lower() not in {"0", "false", "no", "off"}
+    result = run_pgx_analysis(source_vcf_path, build=options.get("build"), lookup=lookup)
+    return _analysis_tool_response(
+        _format_pgx_answer(result),
+        result_kind=str(direct_chat.get("result_kind") or "pgx_result"),
+        result=result,
+        used_tools=["pgx_detect_tool"],
+        requested_view=str(direct_chat.get("requested_view") or None) or None,
+    )
+
+
 DIRECT_TOOL_ENDPOINT_EXECUTORS: dict[str, dict[str, Any]] = {
     "vcf": {
         "liftover": _execute_analysis_direct_liftover,
@@ -1676,6 +1787,7 @@ DIRECT_TOOL_ENDPOINT_EXECUTORS: dict[str, dict[str, Any]] = {
         "vcf-qc": _execute_analysis_direct_vcf_qc,
         "vcf-interpretation": _execute_analysis_direct_vcf_interpretation,
         "vcf-review": _execute_analysis_direct_vcf_review,
+        "pgx": _execute_analysis_direct_pgx,
     },
     "raw_qc": {
         "samtools": _execute_raw_qc_direct_samtools,

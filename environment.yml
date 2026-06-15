@@ -20,3 +20,8 @@ dependencies:
   - pip:
       - transformers==4.57.6
       - vllm==0.18.1
+      # Pharmacogenomics external-server integration (MCP client + BioMCP server).
+      # biomcp-cli is spawned over stdio by the backend, so collaborators only run
+      # `conda env create` — no separate server process to start.
+      - mcp>=1.0
+      - biomcp-cli

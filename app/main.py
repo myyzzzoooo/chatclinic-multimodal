@@ -35,6 +35,8 @@ from app.models import (
     FilterRequest,
     FilterResponse,
     FromPathRequest,
+    PgxRequest,
+    PgxResult,
     PlinkRequest,
     PlinkResponse,
     PrsPrepRequest,
@@ -82,6 +84,7 @@ from app.services.chat import (
     answer_spreadsheet_chat,
     answer_summary_stats_chat,
     answer_text_chat,
+    run_pgx_analysis,
 )
 from app.services.jobs import create_job, get_job, run_job
 from app.services.source_bootstrap import (
@@ -138,6 +141,10 @@ app.add_middleware(
         "http://127.0.0.1:4173",
         "http://localhost:4173",
     ],
+    # Allow any local dev port (the frontend may run on a non-default port,
+    # e.g. on a shared host where 3000 is taken). Works with credentials
+    # because the matched origin is reflected, not "*".
+    allow_origin_regex=r"http://(localhost|127\.0\.0\.1):\d+",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -678,6 +685,18 @@ def run_filtering(request: FilterRequest) -> FilterResponse:
 @app.post("/api/v1/snpeff/run", response_model=SnpEffResponse)
 def run_snpeff_annotation(request: SnpEffRequest) -> SnpEffResponse:
     return _run_registered_tool_model("snpeff", request.model_dump(), SnpEffResponse)
+
+
+@app.post("/api/v1/pgx/run", response_model=PgxResult)
+def run_pgx(request: PgxRequest) -> PgxResult:
+    """Detect pharmacogenomic variants in a VCF and enrich with external CPIC
+    guidance via the BioMCP MCP server."""
+    try:
+        return run_pgx_analysis(request.vcf_path, build=request.build, lookup=request.lookup)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.post("/api/v1/samtools/run", response_model=SamtoolsResponse)
