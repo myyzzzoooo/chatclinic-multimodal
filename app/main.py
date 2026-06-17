@@ -35,6 +35,8 @@ from app.models import (
     FilterRequest,
     FilterResponse,
     FromPathRequest,
+    DrugCheckRequest,
+    DrugCheckResult,
     PgxRequest,
     PgxResult,
     PlinkRequest,
@@ -85,6 +87,7 @@ from app.services.chat import (
     answer_summary_stats_chat,
     answer_text_chat,
     run_pgx_analysis,
+    run_drugcheck_analysis,
 )
 from app.services.jobs import create_job, get_job, run_job
 from app.services.source_bootstrap import (
@@ -692,7 +695,28 @@ def run_pgx(request: PgxRequest) -> PgxResult:
     """Detect pharmacogenomic variants in a VCF and enrich with external CPIC
     guidance via the BioMCP MCP server."""
     try:
-        return run_pgx_analysis(request.vcf_path, build=request.build, lookup=request.lookup)
+        return run_pgx_analysis(
+            request.vcf_path,
+            build=request.build,
+            lookup=request.lookup,
+            genes=request.genes,
+            engine=request.engine,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/drugcheck/run", response_model=DrugCheckResult)
+def run_drugcheck(request: DrugCheckRequest) -> DrugCheckResult:
+    """Check whether a patient (VCF) can take a drug: normalize ingredient
+    (RxNorm), infer phenotype for governing genes (CPIC), and return an
+    ok/caution/avoid verdict with live CPIC dosing via BioMCP."""
+    try:
+        return run_drugcheck_analysis(
+            request.vcf_path, request.drug, build=request.build, lookup=request.lookup
+        )
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:

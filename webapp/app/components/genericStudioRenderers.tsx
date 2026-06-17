@@ -35,18 +35,25 @@ function PgxReviewCard({
     <section className="notebookPanel studioCanvasPanel">
       <div className="notebookHeader"><h2>Pharmacogenomics (PGx)</h2></div>
       <div className="studioCanvasBody">
-        <StudioMetricGrid
-          items={[
-            { label: "Build", value: result.build, tone: "neutral" },
-            { label: "Actionable genes", value: String(result.actionable_genes?.length ?? 0), tone: "good" },
-            { label: "Variants detected", value: String(result.detected?.length ?? 0) },
-            {
-              label: "CPIC source",
-              value: result.cpic_available ? "BioMCP (live)" : "unavailable",
-              tone: result.cpic_available ? "good" : "warn",
-            },
-          ]}
-        />
+        <div className="pgxMetricGrid">
+          <StudioMetricGrid
+            items={[
+              { label: "Build", value: result.build, tone: "neutral" },
+              { label: "Actionable genes", value: String(result.actionable_genes?.length ?? 0), tone: "good" },
+              { label: "Genes scanned", value: String(result.detected?.length ?? 0) },
+              {
+                label: "Definitions",
+                value: result.definition_source ? "CPIC API (live)" : (result.engine ?? "dictionary"),
+                tone: result.definition_source ? "good" : "neutral",
+              },
+              {
+                label: "Recommendations",
+                value: result.cpic_available ? "BioMCP (live)" : "unavailable",
+                tone: result.cpic_available ? "good" : "warn",
+              },
+            ]}
+          />
+        </div>
 
         <h3>Gene findings &amp; dosing guidance</h3>
         {findings.length ? (
@@ -59,9 +66,15 @@ function PgxReviewCard({
                   {finding.phenotype ? (
                     <span className={`pgxBadge ${pgxPhenotypeSeverity(finding.phenotype)}`}>{finding.phenotype}</span>
                   ) : null}
+                  {finding.indeterminate ? (
+                    <span className="pgxBadge sev-mid" title="More than one diplotype is consistent with the genotype (no phasing).">ambiguous</span>
+                  ) : null}
                 </div>
                 <div className="pgxSub">
-                  {finding.rsid} · {finding.zygosity}
+                  {finding.zygosity}
+                  {(finding.matched_variants ?? []).length
+                    ? ` · ${finding.matched_variants.map((v: any) => `${v.rsid} (${v.zygosity ?? "?"})`).join(", ")}`
+                    : (finding.rsid ? ` · ${finding.rsid}` : "")}
                   {finding.function ? ` · ${finding.function}` : ""}
                 </div>
                 {(finding.recommendations ?? []).length ? (
@@ -104,7 +117,103 @@ function PgxReviewCard({
           <WarningListCard warnings={[result.cpic_note ?? "External CPIC/PharmGKB lookup unavailable."]} />
         ) : null}
         <p className="resultNote">
-          {result.cpic_source ? `Source: ${result.cpic_source}. ${result.assumption ?? ""}` : (result.assumption ?? "")}
+          {result.definition_source ? `Definitions: ${result.definition_source}. ` : ""}
+          {result.cpic_source ? `Recommendations: ${result.cpic_source}. ` : ""}
+          {result.assumption ?? ""}
+        </p>
+        {result.engine_note ? <p className="resultNote">{result.engine_note}</p> : null}
+      </div>
+    </section>
+  );
+}
+
+function drugVerdictClass(verdict?: string): string {
+  const v = (verdict || "").toLowerCase();
+  if (v === "avoid") return "verdict-avoid";
+  if (v === "caution") return "verdict-caution";
+  if (v === "ok") return "verdict-ok";
+  return "verdict-review";
+}
+
+function drugVerdictIcon(verdict?: string): string {
+  const v = (verdict || "").toLowerCase();
+  if (v === "avoid") return "⛔";
+  if (v === "caution") return "⚠️";
+  if (v === "ok") return "✅";
+  return "❓";
+}
+
+function DrugCheckCard({ result }: { result: any }) {
+  const drugLabel =
+    result.brand && result.drug_query ? `${result.drug_query} → ${result.ingredient}` : result.ingredient;
+  return (
+    <section className="notebookPanel studioCanvasPanel">
+      <div className="notebookHeader"><h2>Drug Safety Check</h2></div>
+      <div className="studioCanvasBody">
+        <div className={`drugVerdictBanner ${drugVerdictClass(result.verdict)}`}>
+          <span className="drugVerdictIcon">{drugVerdictIcon(result.verdict)}</span>
+          <div className="drugVerdictText">
+            <div className="drugVerdictTitle">{drugLabel} — {result.verdict_label}</div>
+            <div className="drugVerdictReason">{result.verdict_reason}</div>
+          </div>
+        </div>
+        {result.drug_class ? (
+          <p className="resultNote">
+            Drug class: {result.drug_class}{result.rxcui ? ` · RxCUI ${result.rxcui}` : ""}
+          </p>
+        ) : null}
+
+        {result.pgx_relevant ? (
+          <>
+            <h3>Pharmacogenomic basis</h3>
+            <div className="pgxFindingList">
+              {(result.findings ?? []).map((finding: any, idx: number) => (
+                <article key={`${finding.gene}-${idx}`} className="pgxVariantCard">
+                  <div className="pgxVariantHead">
+                    <span className="pgxGene">{finding.gene}</span>
+                    {finding.diplotype ? <span className="pgxDiplotype">{finding.diplotype}</span> : null}
+                    {finding.phenotype ? (
+                      <span className={`pgxBadge ${pgxPhenotypeSeverity(finding.phenotype)}`}>{finding.phenotype}</span>
+                    ) : null}
+                    <span className={`drugVerdictPill ${drugVerdictClass(finding.verdict)}`}>
+                      {drugVerdictIcon(finding.verdict)} {finding.verdict}
+                    </span>
+                  </div>
+                  {!finding.determined ? (
+                    <div className="pgxSub">No defining variant for {finding.gene} in this VCF — genotype not determined.</div>
+                  ) : null}
+                  {(finding.recommendations ?? []).length ? (
+                    <div className="pgxRecStack">
+                      {finding.recommendations.map((rec: any, rIdx: number) => (
+                        <div key={`${rec.drug}-${rIdx}`} className={`pgxRec ${pgxClassSeverity(rec.classification)}`}>
+                          <div className="pgxRecTop">
+                            <span className="pgxRecDrug">{rec.drug}</span>
+                            {rec.classification ? (
+                              <span className={`pgxRecClass ${pgxClassSeverity(rec.classification)}`}>CPIC {rec.classification}</span>
+                            ) : null}
+                          </div>
+                          <div className="pgxRecText">{rec.recommendation}</div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+                </article>
+              ))}
+            </div>
+          </>
+        ) : (
+          <p className="emptyState">
+            No CPIC Level A pharmacogene is associated with {result.ingredient}, so there is no genotype-based dosing flag.
+          </p>
+        )}
+
+        <div className="drugDisclaimer">{result.disclaimer}</div>
+        <p className="resultNote">
+          {result.ingredient_source ? `Ingredient: ${result.ingredient_source}. ` : ""}
+          {result.definition_source ? `Definitions: ${result.definition_source}. ` : ""}
+          {result.cpic_source
+            ? `Dosing: ${result.cpic_source}.`
+            : (result.cpic_note && result.pgx_relevant ? `Dosing unavailable: ${result.cpic_note}` : "")}
         </p>
       </div>
     </section>
@@ -196,6 +305,7 @@ export function buildGenericStudioRendererRegistry({
   samtoolsResultForStudio,
   snpeffResultForStudio,
   pgxResultForStudio,
+  drugcheckResultForStudio,
   liftoverResultForStudio,
   ldblockshowResultForStudio,
   summaryStatsGridRows,
@@ -368,6 +478,8 @@ export function buildGenericStudioRendererRegistry({
       ) : null,
     pgx: () =>
       pgxResultForStudio ? <PgxReviewCard result={pgxResultForStudio} components={components} /> : null,
+    drugcheck: () =>
+      drugcheckResultForStudio ? <DrugCheckCard result={drugcheckResultForStudio} /> : null,
     liftover: () =>
       analysis || liftoverResultForStudio ? (
         <section className="notebookPanel studioCanvasPanel"><div className="notebookHeader"><h2>LiftOver Review</h2></div><div className="studioCanvasBody">{liftoverResultForStudio ? <><StudioMetricGrid items={[{ label: "Source build", value: liftoverResultForStudio.source_build ?? "unknown", tone: "neutral" }, { label: "Target build", value: liftoverResultForStudio.target_build ?? "unknown", tone: "good" }, { label: "Lifted records", value: String(liftoverResultForStudio.lifted_record_count ?? 0), tone: "good" }, { label: "Rejected records", value: String(liftoverResultForStudio.rejected_record_count ?? 0), tone: "neutral" }, { label: "Warnings", value: String(liftoverResultForStudio.warnings.length), tone: "neutral" }, { label: "Tool", value: liftoverResultForStudio.tool, tone: "neutral" }]} /><div className="resultList">{liftoverResultForStudio.parsed_records.length ? liftoverResultForStudio.parsed_records.map((record: any, index: number) => <article key={`${record.contig}-${record.pos_1based}-${index}`} className="resultListItem resultListStatic"><strong>{record.contig}:{record.pos_1based} {record.ref}&gt;{record.alts.join(",")}</strong><span>Lifted preview record</span></article>) : <p className="emptyState">No lifted preview records are available for this result.</p>}{liftoverResultForStudio.warnings.length ? liftoverResultForStudio.warnings.map((warning: string, index: number) => <article key={`liftover-warning-${index}`} className="resultListItem resultListStatic"><strong>Warning {index + 1}</strong><span>{warning}</span></article>) : null}</div><ArtifactLinksRow items={[{ label: "Open lifted VCF", href: `${apiBase.replace(/\/$/, "")}/api/v1/files?path=${encodeURIComponent(liftoverResultForStudio.output_path)}` }, { label: "Open reject VCF", href: `${apiBase.replace(/\/$/, "")}/api/v1/files?path=${encodeURIComponent(liftoverResultForStudio.reject_path)}` }]} /></> : <p className="emptyState">No liftover result is available for the current analysis.</p>}</div></section>

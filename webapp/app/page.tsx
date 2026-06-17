@@ -613,6 +613,7 @@ type StudioView =
   | "samtools"
   | "snpeff"
   | "pgx"
+  | "drugcheck"
   | "plink"
   | "liftover"
   | "ldblockshow"
@@ -1323,6 +1324,7 @@ export default function Page() {
   const [directPlinkResult, setDirectPlinkResult] = useState<AnalysisResponse["plink_result"] | null>(null);
   const [directSnpeffResult, setDirectSnpeffResult] = useState<AnalysisResponse["snpeff_result"] | null>(null);
   const [directPgxResult, setDirectPgxResult] = useState<any>(null);
+  const [directDrugcheckResult, setDirectDrugcheckResult] = useState<any>(null);
   const [directLdblockshowResult, setDirectLdblockshowResult] = useState<AnalysisResponse["ldblockshow_result"] | null>(null);
   const [directQqmanResult, setDirectQqmanResult] = useState<RPlotResponse | null>(null);
   const [directPrsPrepResult, setDirectPrsPrepResult] = useState<PrsPrepResponse | null>(null);
@@ -1670,6 +1672,7 @@ export default function Page() {
       setDirectPlinkResult(null);
       setDirectSnpeffResult(null);
       setDirectPgxResult(null);
+      setDirectDrugcheckResult(null);
       setDirectLdblockshowResult(null);
     } else if (guessedSourceType === "vcf") {
       setAnalysis(null);
@@ -1677,6 +1680,7 @@ export default function Page() {
       setDirectPlinkResult(null);
       setDirectSnpeffResult(null);
       setDirectPgxResult(null);
+      setDirectDrugcheckResult(null);
       setDirectLdblockshowResult(null);
     } else if (guessedSourceType === "raw_qc") {
       setRawQcAnalysis(null);
@@ -2289,6 +2293,46 @@ export default function Page() {
           (payload?.cpic_available
             ? `- CPIC guidance retrieved (live via MCP): ${okGuidance} gene-drug pair(s)\n\nSee the PGx Studio card for diplotypes and CPIC guidance.`
             : `- External CPIC lookup unavailable: ${payload?.cpic_note || "no network"}\n\nDiplotypes were detected locally; see the PGx Studio card.`),
+      });
+      return;
+    }
+
+    if (alias === "drugcheck" && preAnalysisSource.source_type === "vcf") {
+      const drug = (options.drug || remainder || "").trim();
+      if (!drug) {
+        setStatus(toolReadyStatus(alias, remainder));
+        addMessage({
+          role: "assistant",
+          content: "Please name a drug to check, e.g. `@drugcheck clopidogrel` or `@drugcheck Plavix`.",
+        });
+        return;
+      }
+      const lookupOption = String(options.lookup ?? "").trim().toLowerCase();
+      const lookup = !["0", "false", "no", "off"].includes(lookupOption);
+      const response = await fetch(`${apiBase.replace(/\/$/, "")}/api/v1/drugcheck/run`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          vcf_path: preAnalysisSource.source_path,
+          drug,
+          build: options.build || null,
+          lookup,
+        }),
+      });
+      if (!response.ok) {
+        throw new Error(await response.text());
+      }
+      const payload = await response.json();
+      setDirectDrugcheckResult(payload ?? null);
+      activateStudioFromPayload({ result_kind: "drugcheck_result" }, "drugcheck", "vcf");
+      setStatus(toolReadyStatus(alias, remainder));
+      const icon = ({ ok: "✅", caution: "⚠️", avoid: "⛔", review: "❓" } as Record<string, string>)[payload?.verdict] ?? "•";
+      addMessage({
+        role: "assistant",
+        content:
+          `Drug safety check — ${payload?.brand && payload?.drug_query ? `${payload.drug_query} → ${payload.ingredient}` : payload?.ingredient} ${icon} **${payload?.verdict_label || payload?.verdict}**\n\n` +
+          `${payload?.verdict_reason || ""}\n\n` +
+          `See the Drug Safety Check Studio card for the genotype basis and CPIC dosing.`,
       });
       return;
     }
@@ -3736,7 +3780,7 @@ export default function Page() {
               if (v === "rawqc" || v === "samtools") return "raw_qc";
               if (v === "sumstats" || v === "qqman" || v === "prs_prep") return "summary_stats";
               if (v === "text") return "text";
-              if (["qc", "candidates", "clinvar", "annotations", "roh", "vep", "coverage", "symbolic", "table", "liftover", "snpeff", "pgx", "plink", "ldblockshow", "igv"].includes(v)) return "vcf";
+              if (["qc", "candidates", "clinvar", "annotations", "roh", "vep", "coverage", "symbolic", "table", "liftover", "snpeff", "pgx", "drugcheck", "plink", "ldblockshow", "igv"].includes(v)) return "vcf";
             }
             return attachedSourceType;
           })(),
@@ -4285,6 +4329,7 @@ export default function Page() {
   }, [analysis]);
   const snpeffResultForStudio = analysis?.snpeff_result ?? directSnpeffResult;
   const pgxResultForStudio = directPgxResult;
+  const drugcheckResultForStudio = directDrugcheckResult;
   const plinkResultForStudio = analysis?.plink_result ?? directPlinkResult;
   const liftoverResultForStudio = analysis?.liftover_result ?? directLiftoverResult;
   const ldblockshowResultForStudio = analysis?.ldblockshow_result ?? directLdblockshowResult;
@@ -4305,6 +4350,7 @@ export default function Page() {
       qqmanResultForStudio ||
       snpeffResultForStudio ||
       pgxResultForStudio ||
+      drugcheckResultForStudio ||
       plinkResultForStudio ||
       liftoverResultForStudio ||
       ldblockshowResultForStudio ||
@@ -4327,6 +4373,7 @@ export default function Page() {
           ...(liftoverResultForStudio ? [{ id: "liftover" as StudioView, title: "LiftOver Review", subtitle: "Genome build conversion result" }] : []),
           ...(snpeffResultForStudio ? [{ id: "snpeff" as StudioView, title: "SnpEff Review", subtitle: "Local effect annotation preview" }] : []),
           ...(pgxResultForStudio ? [{ id: "pgx" as StudioView, title: "Pharmacogenomics", subtitle: "PGx diplotypes + CPIC guidance (MCP)" }] : []),
+          ...(drugcheckResultForStudio ? [{ id: "drugcheck" as StudioView, title: "Drug Safety Check", subtitle: "Can the patient take this drug? (CPIC + MCP)" }] : []),
           ...(plinkResultForStudio ? [{ id: "plink" as StudioView, title: "PLINK", subtitle: "QC command runner and result review" }] : []),
           ...(ldblockshowResultForStudio ? [{ id: "ldblockshow" as StudioView, title: "LD Block Review", subtitle: "Locus-level LD heatmap" }] : []),
           ...(hasCandidates ? [{ id: "candidates" as StudioView, title: "Candidate Variants", subtitle: "Ranked review shortlist" }] : []),
@@ -4360,6 +4407,7 @@ export default function Page() {
           ...(liftoverResultForStudio ? [{ id: "liftover" as StudioView, title: "LiftOver Review", subtitle: "Genome build conversion result" }] : []),
           ...(snpeffResultForStudio ? [{ id: "snpeff" as StudioView, title: "SnpEff Review", subtitle: "Local effect annotation preview" }] : []),
           ...(pgxResultForStudio ? [{ id: "pgx" as StudioView, title: "Pharmacogenomics", subtitle: "PGx diplotypes + CPIC guidance (MCP)" }] : []),
+          ...(drugcheckResultForStudio ? [{ id: "drugcheck" as StudioView, title: "Drug Safety Check", subtitle: "Can the patient take this drug? (CPIC + MCP)" }] : []),
           ...(plinkResultForStudio ? [{ id: "plink" as StudioView, title: "PLINK", subtitle: "QC command runner and result review" }] : []),
           ...(ldblockshowResultForStudio ? [{ id: "ldblockshow" as StudioView, title: "LD Block Review", subtitle: "Locus-level LD heatmap" }] : []),
           ...(hasCandidates ? [{ id: "candidates" as StudioView, title: "Candidate Variants", subtitle: "Ranked review shortlist" }] : []),
@@ -4474,6 +4522,7 @@ export default function Page() {
       if (samtoolsResultForStudio) cards.push({ id: "samtools" as StudioView, title: "Samtools Review", subtitle: "Alignment QC summary" });
       if (snpeffResultForStudio) cards.push({ id: "snpeff" as StudioView, title: "SnpEff Review", subtitle: "Local effect annotation preview" });
       if (pgxResultForStudio) cards.push({ id: "pgx" as StudioView, title: "Pharmacogenomics", subtitle: "PGx diplotypes + CPIC guidance (MCP)" });
+      if (drugcheckResultForStudio) cards.push({ id: "drugcheck" as StudioView, title: "Drug Safety Check", subtitle: "Can the patient take this drug? (CPIC + MCP)" });
       if (plinkResultForStudio) cards.push({ id: "plink" as StudioView, title: "PLINK", subtitle: "QC command runner and result review" });
       if (liftoverResultForStudio) cards.push({ id: "liftover" as StudioView, title: "LiftOver Review", subtitle: "Genome build conversion result" });
       if (ldblockshowResultForStudio) cards.push({ id: "ldblockshow" as StudioView, title: "LD Block Review", subtitle: "Locus-level LD heatmap" });
@@ -4502,6 +4551,7 @@ export default function Page() {
     samtoolsResultForStudio,
     snpeffResultForStudio,
     pgxResultForStudio,
+    drugcheckResultForStudio,
     plinkResultForStudio,
     liftoverResultForStudio,
     ldblockshowResultForStudio,

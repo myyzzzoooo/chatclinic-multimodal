@@ -30,6 +30,7 @@ const STUDIO_RENDERER_METADATA: Record<string, { requestedViews?: string[]; resu
   liftover: { requestedViews: ["liftover"], resultKinds: ["liftover_result"] },
   ldblockshow: { requestedViews: ["ldblockshow"], resultKinds: ["ldblockshow_result"] },
   pgx: { requestedViews: ["pgx"], resultKinds: ["pgx_result"] },
+  drugcheck: { requestedViews: ["drugcheck"], resultKinds: ["drugcheck_result"] },
   candidates: { requestedViews: ["candidates"] },
   acmg: { requestedViews: ["acmg"] },
   table: { requestedViews: ["table"] },

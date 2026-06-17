@@ -1,76 +1,92 @@
 # pgx_detect_tool
 
-Pharmacogenomics (PGx) detection for an uploaded VCF, bridged to an **external
-MCP server** (BioMCP → CPIC / PharmGKB) for live, phenotype-specific dosing
-guidance.
+Pharmacogenomics (PGx) detection for an uploaded VCF, using **two external
+servers**: star-allele definitions are pulled live from the **CPIC REST API**,
+and phenotype-specific dosing guidance comes from the **BioMCP MCP server**
+(→ CPIC / PharmGKB).
 
 This is the "MCP / agent-to-agent to external servers" capability for ChatClinic:
-ChatClinic acts as an **MCP client** and connects out to BioMCP, an external
-biomedical MCP server.
+ChatClinic acts as an **MCP client** to BioMCP for recommendations, and as a
+plain REST client to the CPIC API for definitions.
 
 ## What it does
 
 ```
 VCF upload
-  → detect actionable PGx variants   (deterministic: coordinate match vs curated dictionary)
-  → infer diplotype + CPIC phenotype (e.g. CYP2C19 *1/*2 -> Intermediate Metabolizer)
-  → query external BioMCP server     (get pgx <drug> recommendations, over MCP stdio)
+  → parse genotypes, index by rsID
+  → fetch CPIC star-allele definitions      (external: CPIC REST API, api.cpicpgx.org)
+  → lightweight diplotype inference         (no phasing/CNV; e.g. CYP2C19 *1/*2)
+  → phenotype from CPIC diplotype table     (e.g. Intermediate Metabolizer)
+  → query external BioMCP server            (get pgx <drug> recommendations, over MCP stdio)
   → attach phenotype-matched CPIC dosing recommendations
   → grounded answer + Studio "Pharmacogenomics" card
 ```
 
-Detection is local and deterministic; the **clinical recommendations are never
-invented locally** — they are fetched live from CPIC/PharmGKB through BioMCP.
+Detection is local and deterministic, but the **definitions are not hand-curated
+and the recommendations are never invented locally** — both are fetched live from
+CPIC/PharmGKB. Matching is by **rsID**, so it is genome-build agnostic (a GRCh37
+VCF matches GRCh38-coordinate definitions without liftover).
 
 ## Files
 
 | File | Purpose |
 |------|---------|
-| `tool.json` | Tool metadata, aliases (`@pgx`), help, `workflow`/`direct_chat` wiring. Entrypoint: `logic:run`. |
-| `logic.py` | Detection entrypoint `run(payload) -> dict` (alias `execute`). Reusable `detect_pgx()`. |
-| `pgx_variants.json` | Curated CPIC Level A variant dictionary (8 variants; GRCh37 + GRCh38 coords verified vs Ensembl REST). |
-| `requirements.txt` | `pysam` (detection) + `mcp` / `biomcp-cli` (external lookup). |
+| `tool.json` | Tool metadata, aliases (`@pgx`), help, `direct_chat` wiring. Entrypoint: `logic:run`. |
+| `logic.py` | `run(payload) -> dict` (alias `execute`). `detect_pgx_cpic()` (live engine), `detect_pgx()` (dictionary fallback), `detect_pgx_auto()` dispatcher + lightweight diplotype inference. |
+| `pgx_variants.json` | Bundled CPIC Level A variant dictionary (8 variants). **Offline fallback only** when the CPIC API is unreachable. |
+| `requirements.txt` | `pysam` (VCF parsing) + `mcp` / `biomcp-cli` (external recommendation lookup). CPIC API uses the stdlib `urllib` — no extra dependency. |
 
-The external MCP client lives in the platform at `app/services/pgx_mcp.py`.
+The CPIC REST client lives in the platform at `app/services/cpic_api.py`; the
+BioMCP MCP client at `app/services/pgx_mcp.py`.
 
 ## Entrypoint contract
 
 ```python
-run({"vcf_path": "/path/to.vcf", "build": "grch37" | "grch38" | None}) -> dict
+run({
+  "vcf_path": "/path/to.vcf",
+  "build":    "grch37" | "grch38" | None,   # display only; matching is rsID-based
+  "genes":    "CYP2C19,CYP2C9" | "all" | None,
+  "engine":   "auto" | "cpic" | "dictionary",
+}) -> dict
 ```
 
-Returns: `build`, `detected[]` (rsid, gene, diplotype, phenotype, recommendations[]),
-`actionable_genes[]`, `gene_drug_queries[]`, `cpic_guidance[]`, `summary`.
+Returns: `engine`, `build`, `detected[]` (per gene: diplotype, phenotype,
+matched_variants[], drugs[], recommendations[]), `actionable_genes[]`,
+`gene_drug_queries[]`, `cpic_guidance[]`, `definition_source`, `summary`.
 
-The deterministic detection step runs without network. The external CPIC
-enrichment (`app/services/pgx_mcp.enrich_detection`) requires internet access to
-reach BioMCP / CPIC / PharmGKB. If unreachable, detection still returns with
-`cpic_available=false`.
+The deterministic detection step needs network only to reach the CPIC API
+(definitions are cached after first fetch). If the CPIC API is unreachable,
+`detect_pgx_auto` falls back to the bundled dictionary (`engine="dictionary
+(fallback)"`). The external recommendation step (`app/services/pgx_mcp`) needs
+internet to reach BioMCP / CPIC / PharmGKB; if unreachable, detection still
+returns with `cpic_available=false`.
 
 ## Usage
 
-- Chat: `@pgx`  (options: `@pgx build=grch38`, `@pgx lookup=false`, `@pgx help`)
+- Chat: `@pgx`  (options: `@pgx genes=all`, `@pgx engine=dictionary`, `@pgx help`)
 - REST: `POST /api/v1/pgx/run` with `{"vcf_path": "...", "build": null, "lookup": true}`
 
 ## Demo data
 
-`examples/pgx_demo_patient.vcf` plus five scenario patients
-(`pgx_patient_{oncology,psychiatry,warfarin,transplant,cardiology}.vcf`). Patient
-genotypes are synthetic, but every variant is a real CPIC Level A PGx variant, so
-the external CPIC lookups return genuine guidance.
+`examples/pgx_patient_{cardiology,warfarin,oncology,psychiatry,transplant}.vcf`.
+Patient genotypes are synthetic, but every variant is a real CPIC Level A PGx
+variant (rsID-tagged), so the live CPIC/BioMCP lookups return genuine guidance.
 
 ## Scope / assumptions
 
-- Single-defining-SNP model: covers the common representative case where one SNP
-  marks a star allele. **Not a full star-allele caller** (some alleles are defined
-  by multiple variants or structural events).
-- Curated dictionary covers 8 CPIC Level A genes
-  (CYP2C19, CYP2C9, DPYD, NUDT15, CYP3A5, SLCO1B1, VKORC1).
-- VKORC1 warfarin guidance is combinatorial (CYP2C9 + VKORC1) and has no
-  single-gene phenotype, so it is surfaced at the gene/level layer only.
+- **Lightweight diplotype inference** — no statistical phasing and no copy-number
+  / structural-variant detection. Accurate for star alleles defined by one or a
+  few SNPs (CYP2C19, CYP2C9, DPYD, NUDT15, SLCO1B1, TPMT, …). Genes that need
+  phasing or CNV/SV (notably **CYP2D6**) are limited; ambiguous calls are flagged
+  (`indeterminate`). Not a clinical-grade star-allele caller.
+- Distinguishing variants per allele are computed against CPIC's `*1` reference
+  (not the genomic reference), so positions shared with `*1` are not miscounted.
+- Sparse (targeted) VCFs are matched leniently: an allele is supported by the
+  defining variants present in the VCF.
 
 ## Data sources
 
-- Variant → star-allele definitions: CPIC / PharmGKB / PharmVar
-- Coordinates: Ensembl variation REST (GRCh38 + GRCh37)
-- Live dosing recommendations at runtime: BioMCP (`biomcp.org`) → CPIC / PharmGKB
+- Star-allele definitions, gene-drug pairs, diplotype→phenotype: **CPIC REST API**
+  (`api.cpicpgx.org`) — fetched live at runtime.
+- Live dosing recommendations: **BioMCP** (`biomcp.org`) → CPIC / PharmGKB, over MCP.
+- Offline fallback dictionary coordinates: verified vs the Ensembl REST API.

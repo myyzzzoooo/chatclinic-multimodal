@@ -70,9 +70,15 @@ from plugins.snpeff_execution_tool.logic import run_snpeff
 from plugins.vcf_interpretation_tool.logic import execute as run_vcf_interpretation
 from plugins.vcf_qc_tool.logic import summarize_vcf
 from plugins.vcf_review_tool.logic import execute as run_vcf_review
-from plugins.pgx_detect_tool.logic import detect_pgx
-from app.services.pgx_mcp import enrich_detection, PgxMcpError
-from app.models import PgxResult
+from plugins.pgx_detect_tool.logic import detect_pgx_auto
+from plugins.drug_check_tool.logic import (
+    detect_for_drug,
+    classify_verdict,
+    worst_verdict,
+    _is_normal_phenotype,
+)
+from app.services.pgx_mcp import enrich_detection, lookup_drug_recommendations, PgxMcpError
+from app.models import PgxResult, DrugCheckResult, DrugCheckGeneFinding, PgxRecommendation
 
 OPENAI_TIMEOUT_SECONDS = float(os.getenv("OPENAI_TIMEOUT_SECONDS", "45"))
 
@@ -1670,14 +1676,23 @@ def _execute_analysis_direct_vcf_review(
     )
 
 
-def run_pgx_analysis(vcf_path: str, *, build: str | None = None, lookup: bool = True) -> PgxResult:
+def run_pgx_analysis(
+    vcf_path: str,
+    *,
+    build: str | None = None,
+    lookup: bool = True,
+    genes: str | None = None,
+    engine: str = "auto",
+) -> PgxResult:
     """Detect PGx variants in a VCF and (optionally) enrich with external CPIC guidance.
 
-    Detection is deterministic and always runs; the external BioMCP lookup is
+    Detection is deterministic and always runs; star-allele definitions are
+    pulled live from the CPIC REST API (``engine='auto'``/``'cpic'``), falling
+    back to the bundled dictionary when offline. The external BioMCP lookup is
     best-effort — if the server is unreachable (e.g. no network) the result is
     still returned with ``cpic_available=False`` and a note, rather than failing.
     """
-    detection = detect_pgx(vcf_path, build=build)
+    detection = detect_pgx_auto(vcf_path, build=build, genes=genes, engine=engine)
     if lookup:
         try:
             detection = enrich_detection(detection)
@@ -1695,10 +1710,11 @@ def run_pgx_analysis(vcf_path: str, *, build: str | None = None, lookup: bool = 
 
 def _format_pgx_answer(result: PgxResult) -> str:
     if not result.actionable_genes:
+        source = result.definition_source or "the curated CPIC Level A dictionary"
         return (
             f"No actionable pharmacogenomic variants were detected in the current VCF "
-            f"(build {result.build}; scanned the curated CPIC Level A dictionary). "
-            f"Note: {result.assumption or 'single-defining-SNP model'}."
+            f"(build {result.build}; star-allele definitions from {source}). "
+            f"Note: {result.assumption or 'lightweight diplotype inference'}."
         )
 
     # Per-gene CPIC level lookup (for genes without a phenotype-matched recommendation).
@@ -1768,12 +1784,233 @@ def _execute_analysis_direct_pgx(
         )
 
     lookup = str(options.get("lookup", "")).strip().lower() not in {"0", "false", "no", "off"}
-    result = run_pgx_analysis(source_vcf_path, build=options.get("build"), lookup=lookup)
+    result = run_pgx_analysis(
+        source_vcf_path,
+        build=options.get("build"),
+        lookup=lookup,
+        genes=options.get("genes"),
+        engine=str(options.get("engine") or "auto"),
+    )
     return _analysis_tool_response(
         _format_pgx_answer(result),
         result_kind=str(direct_chat.get("result_kind") or "pgx_result"),
         result=result,
         used_tools=["pgx_detect_tool"],
+        requested_view=str(direct_chat.get("requested_view") or None) or None,
+    )
+
+
+_DRUGCHECK_NO_REC = {"", "-", "n/a", "no recommendation"}
+_VERDICT_LABEL = {
+    "ok": "Likely OK",
+    "caution": "Use with caution",
+    "avoid": "Avoid / use alternative",
+    "review": "Needs review",
+}
+
+
+def run_drugcheck_analysis(
+    vcf_path: str, drug: str, *, build: str | None = None, lookup: bool = True
+) -> DrugCheckResult:
+    """Drug-safety check: deterministic detection + live CPIC verdict.
+
+    Normalizes the drug, infers the patient's phenotype for its governing genes,
+    fetches CPIC dosing live via BioMCP, and classifies an ok/caution/avoid
+    verdict. Best-effort external lookup (graceful ``cpic_available=False``).
+    """
+    detection = detect_for_drug(vcf_path, drug, build=build)
+
+    recommendations: list[dict[str, Any]] = []
+    cpic_available = True
+    cpic_note: str | None = None
+    cpic_source: str | None = None
+    if not lookup:
+        cpic_available = False
+        cpic_note = "External PGx lookup skipped (lookup=false)."
+    elif detection["pgx_relevant"]:
+        try:
+            data = lookup_drug_recommendations(detection["ingredient"])
+            recommendations = data.get("recommendations", [])
+            cpic_source = "BioMCP (CPIC/PharmGKB) via MCP stdio"
+        except PgxMcpError as exc:
+            cpic_available = False
+            cpic_note = str(exc)
+
+    findings_out: list[DrugCheckGeneFinding] = []
+    for finding in detection["findings"]:
+        phenotype = (finding.get("phenotype") or "").strip()
+        matched: list[PgxRecommendation] = []
+        seen: set[str] = set()
+        for row in recommendations:
+            if not phenotype or row.get("phenotype", "").strip().lower() != phenotype.lower():
+                continue
+            rec_text = (row.get("recommendation") or "").strip()
+            classification = (row.get("classification") or "").strip()
+            if rec_text.lower() in _DRUGCHECK_NO_REC or classification.lower() == "no recommendation":
+                continue
+            if rec_text in seen:
+                continue
+            seen.add(rec_text)
+            matched.append(
+                PgxRecommendation(
+                    gene=finding["gene"],
+                    drug=detection["ingredient"],
+                    phenotype=row.get("phenotype", phenotype),
+                    activity_score=row.get("activity_score"),
+                    recommendation=rec_text,
+                    classification=classification or None,
+                )
+            )
+
+        if not finding.get("determined"):
+            verdict = "review"
+        elif _is_normal_phenotype(phenotype):
+            verdict = "ok"
+        elif matched:
+            verdict = worst_verdict([classify_verdict(m.recommendation, m.classification) for m in matched])
+        else:
+            verdict = "review"
+
+        findings_out.append(
+            DrugCheckGeneFinding(
+                gene=finding["gene"],
+                diplotype=finding.get("diplotype"),
+                phenotype=finding.get("phenotype"),
+                determined=bool(finding.get("determined")),
+                verdict=verdict,
+                matched_variants=finding.get("matched_variants", []),
+                indeterminate=bool(finding.get("indeterminate")),
+                recommendations=matched,
+            )
+        )
+
+    # Overall verdict from the genes we could actually determine.
+    determined = [f.verdict for f in findings_out if f.determined]
+    drug_display = detection["ingredient"]
+    if detection["brand"]:
+        drug_display = f"{detection['drug_query']} ({detection['ingredient']})"
+
+    if not detection["pgx_relevant"]:
+        overall = "ok"
+        reason = (
+            f"No CPIC pharmacogenomic guideline is associated with {detection['ingredient']}, "
+            f"so there is no genotype-based dosing flag (this check covers PGx only)."
+        )
+    elif not cpic_available:
+        overall = "review"
+        reason = f"Could not retrieve live CPIC dosing ({cpic_note or 'lookup unavailable'})."
+    elif determined:
+        overall = worst_verdict(determined)
+        flagged = sorted({f.gene for f in findings_out if f.determined and f.verdict == overall})
+        reason = (
+            f"Based on {', '.join(flagged)} "
+            f"({'; '.join(f'{f.gene} {f.phenotype}' for f in findings_out if f.determined and f.verdict == overall)})."
+        )
+    else:
+        overall = "review"
+        reason = (
+            f"{detection['ingredient']} is governed by {', '.join(detection['genes'])}, but no defining "
+            f"variant for those gene(s) was present in this VCF — genotype could not be determined."
+        )
+
+    summary = (
+        f"{drug_display}: {_VERDICT_LABEL.get(overall, overall)} — {reason}"
+    )
+
+    return DrugCheckResult(
+        drug_query=detection["drug_query"],
+        ingredient=detection["ingredient"],
+        brand=detection["brand"],
+        drug_class=detection.get("drug_class"),
+        rxcui=detection.get("rxcui"),
+        pgx_relevant=detection["pgx_relevant"],
+        verdict=overall,
+        verdict_label=_VERDICT_LABEL.get(overall, overall),
+        verdict_reason=reason,
+        build=detection["build"],
+        genes=detection["genes"],
+        findings=findings_out,
+        cpic_available=cpic_available,
+        cpic_note=cpic_note,
+        cpic_source=cpic_source,
+        definition_source=detection.get("definition_source"),
+        ingredient_source=detection.get("ingredient_source"),
+        summary=summary,
+    )
+
+
+def _format_drugcheck_answer(result: DrugCheckResult) -> str:
+    icon = {"ok": "✅", "caution": "⚠️", "avoid": "⛔", "review": "❓"}.get(result.verdict, "•")
+    drug = f"{result.drug_query} → {result.ingredient}" if result.brand else result.ingredient
+    lines = [
+        f"**Drug safety check — {drug}** {icon} **{result.verdict_label}**",
+        "",
+        result.verdict_reason,
+    ]
+    if result.drug_class:
+        lines.append(f"_Drug class: {result.drug_class}._")
+    lines.append("")
+    if not result.pgx_relevant:
+        lines.append(
+            f"No CPIC Level A pharmacogene is paired with **{result.ingredient}**, so there is no "
+            f"genotype-based dosing recommendation to apply."
+        )
+    else:
+        for finding in result.findings:
+            if finding.determined:
+                pheno = finding.phenotype or "phenotype not called"
+                lines.append(
+                    f"- **{finding.gene} {finding.diplotype or ''}** — {pheno} "
+                    f"→ _{_VERDICT_LABEL.get(finding.verdict, finding.verdict)}_"
+                )
+                for rec in finding.recommendations:
+                    tag = f" (CPIC {rec.classification})" if rec.classification else ""
+                    lines.append(f"  - {rec.recommendation}{tag}")
+            else:
+                lines.append(
+                    f"- **{finding.gene}** — no defining variant in this VCF (genotype not determined)."
+                )
+    lines += ["", f"_{result.disclaimer}_"]
+    if result.cpic_available and result.cpic_source:
+        lines.append(f"_Dosing retrieved live from {result.cpic_source}; ingredient via {result.ingredient_source}._")
+    elif not result.cpic_available and result.pgx_relevant:
+        lines.append(f"_External CPIC lookup unavailable: {(result.cpic_note or 'no network').rstrip('.')}._")
+    return "\n".join(lines)
+
+
+def _execute_analysis_direct_drugcheck(
+    payload: AnalysisChatRequest,
+    tool_request: dict[str, object],
+    direct_chat: dict[str, Any],
+    options: dict[str, str],
+) -> AnalysisChatResponse:
+    source_vcf_path = payload.analysis.source_vcf_path
+    if not source_vcf_path:
+        return _analysis_tool_response(
+            "The current analysis context does not include a source VCF path, so a drug-safety check cannot be run from this chat turn.",
+            used_fallback=True,
+            used_tools=["drug_check_tool"],
+        )
+
+    drug = (options.get("drug") or str(tool_request.get("remainder") or "")).strip()
+    if not drug:
+        return _analysis_tool_response(
+            "Please name a drug to check, e.g. `@drugcheck clopidogrel` or `@drugcheck Plavix`.",
+            used_fallback=True,
+            used_tools=["drug_check_tool"],
+        )
+
+    lookup = str(options.get("lookup", "")).strip().lower() not in {"0", "false", "no", "off"}
+    try:
+        result = run_drugcheck_analysis(source_vcf_path, drug, build=options.get("build"), lookup=lookup)
+    except ValueError as exc:
+        return _analysis_tool_response(str(exc), used_fallback=True, used_tools=["drug_check_tool"])
+
+    return _analysis_tool_response(
+        _format_drugcheck_answer(result),
+        result_kind=str(direct_chat.get("result_kind") or "drugcheck_result"),
+        result=result,
+        used_tools=["drug_check_tool"],
         requested_view=str(direct_chat.get("requested_view") or None) or None,
     )
 
@@ -1788,6 +2025,7 @@ DIRECT_TOOL_ENDPOINT_EXECUTORS: dict[str, dict[str, Any]] = {
         "vcf-interpretation": _execute_analysis_direct_vcf_interpretation,
         "vcf-review": _execute_analysis_direct_vcf_review,
         "pgx": _execute_analysis_direct_pgx,
+        "drugcheck": _execute_analysis_direct_drugcheck,
     },
     "raw_qc": {
         "samtools": _execute_raw_qc_direct_samtools,

@@ -1,0 +1,102 @@
+{
+  "name": "drug_check_tool",
+  "entrypoint": "plugins.drug_check_tool.logic:run",
+  "description": "Answer 'can this patient take drug X?' from a VCF: normalize the drug to its active ingredient (RxNorm), find the pharmacogenes that govern it (CPIC), infer the patient's diplotype/phenotype (reuses pgx_detect_tool), fetch the drug's CPIC dosing via the external BioMCP server, and return an ok / caution / avoid verdict.",
+  "task": "pharmacogenomics-drug-safety",
+  "modality": "genomics",
+  "approval_required": false,
+  "source": "internal",
+  "routing": {
+    "trigger_keywords": [
+      "drugcheck",
+      "drug-check",
+      "drugsafety",
+      "약물체크",
+      "복용가능"
+    ],
+    "execution_intents": [
+      "run",
+      "execute",
+      "check",
+      "use",
+      "실행",
+      "확인",
+      "먹어도"
+    ],
+    "requires_source_vcf": true,
+    "question_argument": "drug",
+    "result_slot": "drugcheck_result",
+    "execution_mode": "direct_endpoint"
+  },
+  "orchestration": {
+    "tool_kind": "execution",
+    "default_stage": "post-annotation",
+    "depends_on": [],
+    "consumes": [
+      "vcf_path"
+    ],
+    "produces": [
+      "drugcheck_result"
+    ],
+    "priority": 71,
+    "on_demand": true
+  },
+  "runtime": {
+    "host_compatible": [
+      "cpu"
+    ],
+    "requires_gpu": false,
+    "allow_cpu_fallback": true,
+    "estimated_runtime_sec": 4
+  },
+  "direct_chat": {
+    "source_type": "vcf",
+    "endpoint": "drugcheck",
+    "argument_mode": "key_value",
+    "requested_view": "drugcheck",
+    "studio": {
+      "renderer": "drugcheck"
+    },
+    "result_kind": "drugcheck_result",
+    "source_types": [
+      "vcf"
+    ]
+  },
+  "help": {
+    "summary": "Check whether the patient (active VCF) can take a specific drug, based on their pharmacogenomic phenotype and live CPIC/PharmGKB guidance.",
+    "modes": [
+      {
+        "name": "run",
+        "description": "Normalize the drug, infer the relevant diplotype/phenotype, and return an ok/caution/avoid verdict with the CPIC recommendation."
+      }
+    ],
+    "options": [
+      {
+        "name": "drug",
+        "type": "string",
+        "required": true,
+        "description": "Drug name (brand or generic), e.g. 'clopidogrel' or 'Plavix'. Provide it right after the alias: '@drugcheck Plavix'."
+      },
+      {
+        "name": "build",
+        "type": "string",
+        "required": false,
+        "description": "Genome build of the VCF (display only; matching is rsID-based)."
+      }
+    ],
+    "examples": [
+      "@drugcheck clopidogrel",
+      "@drugcheck Plavix",
+      "@drugcheck codeine",
+      "@drugcheck help"
+    ],
+    "notes": [
+      "Pharmacogenomics only — does NOT consider allergies, drug-drug interactions, organ function, or pregnancy. Confirm with a clinician.",
+      "Ingredient normalization via RxNorm; drug-gene pairs + phenotype via the CPIC REST API; dosing guidance live from the external BioMCP MCP server.",
+      "Uses the active VCF source by default."
+    ]
+  },
+  "source_types": [
+    "vcf"
+  ]
+}

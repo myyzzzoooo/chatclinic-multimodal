@@ -21,6 +21,7 @@ export type StudioRendererBuilderArgs = {
   samtoolsResultForStudio: any;
   snpeffResultForStudio: any;
   pgxResultForStudio: any;
+  drugcheckResultForStudio: any;
   plinkResultForStudio: any;
   liftoverResultForStudio: any;
   ldblockshowResultForStudio: any;

@@ -285,6 +285,8 @@ class PgxRequest(BaseModel):
     vcf_path: str = Field(..., description="Absolute path to the input VCF or VCF.gz")
     build: Optional[str] = Field(default=None, description="Genome build: grch37 or grch38. Auto-inferred when omitted.")
     lookup: bool = Field(default=True, description="Whether to query the external PGx server (BioMCP) for CPIC guidance.")
+    genes: Optional[str] = Field(default=None, description="Comma-separated gene list to scan, or 'all'. Defaults to the actionable CPIC gene set.")
+    engine: str = Field(default="auto", description="Detection engine: 'auto' (live CPIC, dictionary fallback), 'cpic', or 'dictionary'.")
 
 
 class PgxRecommendation(BaseModel):
@@ -297,8 +299,16 @@ class PgxRecommendation(BaseModel):
     classification: Optional[str] = None
 
 
+class PgxMatchedVariant(BaseModel):
+    """A defining variant the patient carries that supports a star-allele call."""
+    rsid: str
+    allele: Optional[str] = None
+    genotype: Optional[str] = None
+    zygosity: Optional[str] = None
+
+
 class PgxFinding(BaseModel):
-    """One pharmacogenomic variant detected in the VCF."""
+    """A per-gene pharmacogenomic call (diplotype + phenotype) for the VCF."""
     rsid: str
     gene: str
     star_allele: str
@@ -312,6 +322,8 @@ class PgxFinding(BaseModel):
     cpic_level: Optional[str] = None
     drugs: list[str] = []
     phenotype_hint: Optional[str] = None
+    matched_variants: list[PgxMatchedVariant] = []
+    indeterminate: bool = False
     recommendations: list[PgxRecommendation] = []
 
 
@@ -338,7 +350,57 @@ class PgxResult(BaseModel):
     cpic_available: bool = True
     cpic_note: Optional[str] = None
     assumption: Optional[str] = None
+    engine: Optional[str] = None
+    engine_note: Optional[str] = None
+    definition_source: Optional[str] = None
     summary: str
+
+
+class DrugCheckRequest(BaseModel):
+    """Request for a drug-safety check against a patient's VCF."""
+    vcf_path: str = Field(..., description="Absolute path to the input VCF or VCF.gz")
+    drug: str = Field(..., description="Drug name, brand or generic (e.g. 'Plavix' or 'clopidogrel').")
+    build: Optional[str] = Field(default=None, description="Genome build (display only; matching is rsID-based).")
+    lookup: bool = Field(default=True, description="Whether to query the external PGx server (BioMCP) for CPIC guidance.")
+
+
+class DrugCheckGeneFinding(BaseModel):
+    """Per-gene verdict for a drug-safety check."""
+    gene: str
+    diplotype: Optional[str] = None
+    phenotype: Optional[str] = None
+    determined: bool = True
+    verdict: str = "review"
+    matched_variants: list[PgxMatchedVariant] = []
+    indeterminate: bool = False
+    recommendations: list[PgxRecommendation] = []
+
+
+class DrugCheckResult(BaseModel):
+    """Drug-safety check: ok / caution / avoid verdict for one drug + patient."""
+    tool: str = "drug_check_tool"
+    drug_query: str
+    ingredient: str
+    brand: bool = False
+    drug_class: Optional[str] = None
+    rxcui: Optional[str] = None
+    pgx_relevant: bool = True
+    verdict: str = "review"
+    verdict_label: str = ""
+    verdict_reason: str = ""
+    build: str
+    genes: list[str] = []
+    findings: list[DrugCheckGeneFinding] = []
+    cpic_available: bool = True
+    cpic_note: Optional[str] = None
+    cpic_source: Optional[str] = None
+    definition_source: Optional[str] = None
+    ingredient_source: Optional[str] = None
+    summary: str
+    disclaimer: str = (
+        "Pharmacogenomics only — this does not consider allergies, drug-drug "
+        "interactions, organ function, or pregnancy. Confirm with a clinician."
+    )
 
 
 class AnalysisChatResponse(BaseChatResponse):
@@ -347,6 +409,7 @@ class AnalysisChatResponse(BaseChatResponse):
     liftover_result: Optional[GatkLiftoverVcfResponse] = None
     ldblockshow_result: Optional[LDBlockShowResponse] = None
     pgx_result: Optional[PgxResult] = None
+    drugcheck_result: Optional[DrugCheckResult] = None
 
 
 class RawQcFacts(BaseModel):

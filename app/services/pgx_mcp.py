@@ -247,6 +247,29 @@ async def _fetch_pgx_async(
     return per_drug
 
 
+def lookup_drug_recommendations(
+    drug: str,
+    *,
+    command: str | None = None,
+    args: list[str] | None = None,
+    timeout: float | None = None,
+) -> dict[str, Any]:
+    """Fetch `get pgx <drug> recommendations` for a single drug via BioMCP.
+
+    Returns ``{"interactions": [...], "recommendations": [...]}`` (phenotype-keyed
+    CPIC dosing). Raises :class:`PgxMcpError` if the server is unreachable.
+    """
+    per_drug = _run_sync(
+        _fetch_pgx_async(
+            [drug],
+            command=command or BIOMCP_COMMAND,
+            args=args if args is not None else BIOMCP_ARGS,
+            timeout=timeout or BIOMCP_TIMEOUT_SECONDS,
+        )
+    )
+    return per_drug.get(drug.lower(), {"interactions": [], "recommendations": []})
+
+
 def enrich_detection(
     detection: dict[str, Any],
     *,

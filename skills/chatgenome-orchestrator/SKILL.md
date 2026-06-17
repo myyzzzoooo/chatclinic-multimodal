@@ -38,7 +38,8 @@ Upload a source file to get started. Supported formats: DICOM images, PNG/JPG/TI
 - `@snpeff [genome=GRCh38.mane.1.2.105]` — Run local SnpEff variant annotation
 - `@plink [mode=qc|score]` — PLINK 2 QC or PRS scoring
 - `@ldblockshow chr:start:end` — LD heatmap for a genomic region
-- `@pgx [build=grch37|grch38] [lookup=false]` — Pharmacogenomics: detect CPIC Level A variants, infer diplotypes, and fetch live CPIC/PharmGKB guidance from the external BioMCP server (MCP)
+- `@pgx [genes=all] [engine=auto|cpic|dictionary] [lookup=false]` — Pharmacogenomics: rsID-match the VCF against live CPIC star-allele definitions, infer a diplotype + phenotype, and fetch live CPIC/PharmGKB dosing from the external BioMCP server (MCP)
+- `@drugcheck <drug>` — Drug-safety check: "can the patient take this drug?". Normalizes the drug (RxNorm brand→ingredient), finds its governing pharmacogenes (CPIC), infers the patient's phenotype, and returns an ok/caution/avoid verdict with live CPIC dosing (BioMCP/MCP). PGx only — not allergies/interactions/organ function.
 - Auto: QC Summary, Annotation, ClinVar Review, VEP Consequence, Candidate Ranking, ROH Analysis, CADD/REVEL Enrichment, Grounded Summary
 
 **FASTQ / BAM / SAM (Raw Sequencing QC)**
@@ -128,7 +129,8 @@ Later tools should include:
 - Use `clinical_coverage_tool` to summarize annotation completeness.
 - Use `filtering_view_tool` to populate filtering/triage overview metrics for the variant table.
 - Use `symbolic_alt_tool` to split symbolic ALT records into a dedicated review path.
-- Use `pgx_detect_tool` when the user explicitly asks about pharmacogenomics, drug response, drug dosing, or `@pgx`. It deterministically matches the VCF against a curated CPIC Level A variant dictionary, infers diplotypes from genotypes, and emits gene-drug queries; the clinical guidance itself is fetched live from the external BioMCP MCP server (CPIC/PharmGKB), never invented locally. Keep detection (deterministic) and recommendation (external) separated, and surface the single-defining-SNP assumption.
+- Use `pgx_detect_tool` when the user explicitly asks about pharmacogenomics, drug response, drug dosing, or `@pgx`. It deterministically matches the VCF (by rsID) against star-allele definitions fetched live from the external CPIC REST API, runs a lightweight diplotype inference, reads the phenotype from CPIC's diplotype table, and emits gene-drug queries; the dosing guidance itself is fetched live from the external BioMCP MCP server (CPIC/PharmGKB), never invented locally. Keep detection (deterministic) and recommendation (external) separated, and surface the lightweight-inference assumption (no phasing/CNV; CYP2D6 limited).
+- Use `drug_check_tool` when the user asks whether they can take a specific drug, or `@drugcheck <drug>`. It composes the PGx stack around one drug: RxNorm normalizes the name to its active ingredient, CPIC maps the drug to its governing pharmacogenes, `pgx_detect_tool` infers the patient's phenotype, and BioMCP returns the CPIC dosing — then it classifies an ok/caution/avoid verdict. Always surface that it covers pharmacogenomics only (not allergies, drug-drug interactions, organ function, or pregnancy) and needs clinician confirmation.
 - Chat should refer to tool outputs and Studio summaries as the trusted state.
 - If a tool fails, preserve the prior direct implementation as fallback until migration is complete.
 

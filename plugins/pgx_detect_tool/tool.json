@@ -1,7 +1,7 @@
 {
   "name": "pgx_detect_tool",
   "entrypoint": "plugins.pgx_detect_tool.logic:run",
-  "description": "Detect actionable pharmacogenomic (PGx) variants in a VCF by matching against a curated CPIC Level A dictionary, infer a simple diplotype from genotype, and emit gene-drug queries for the external PGx server (BioMCP / CPIC / PharmGKB).",
+  "description": "Detect actionable pharmacogenomic (PGx) diplotypes in a VCF by matching rsIDs against live CPIC star-allele definitions (api.cpicpgx.org), infer a lightweight diplotype + phenotype, and emit gene-drug queries for the external PGx server (BioMCP / CPIC / PharmGKB). Falls back to a bundled dictionary when offline.",
   "task": "pharmacogenomics-detection",
   "modality": "genomics",
   "approval_required": false,
@@ -64,11 +64,11 @@
     ]
   },
   "help": {
-    "summary": "Scan the active VCF for actionable CPIC Level A pharmacogenomic variants, report diplotypes, and prepare gene-drug lookups for the external PGx server.",
+    "summary": "Scan the active VCF for actionable pharmacogenomic diplotypes using live CPIC star-allele definitions, report phenotypes, and prepare gene-drug lookups for the external PGx server.",
     "modes": [
       {
         "name": "run",
-        "description": "Match the current VCF against the curated PGx dictionary and infer diplotypes."
+        "description": "Match the current VCF (by rsID) against live CPIC star-allele definitions and infer diplotypes + phenotypes."
       }
     ],
     "options": [
@@ -76,17 +76,30 @@
         "name": "build",
         "type": "string",
         "required": false,
-        "description": "Genome build of the VCF: grch37 or grch38. Auto-inferred from the VCF header when omitted."
+        "description": "Genome build of the VCF: grch37 or grch38. Display-only — matching is rsID-based (build-agnostic)."
+      },
+      {
+        "name": "genes",
+        "type": "string",
+        "required": false,
+        "description": "Comma-separated gene list to scan, or 'all' for every CPIC gene. Defaults to the actionable CPIC gene set."
+      },
+      {
+        "name": "engine",
+        "type": "string",
+        "required": false,
+        "description": "'auto' (default: live CPIC API, dictionary fallback), 'cpic' (require live API), or 'dictionary' (offline bundled set)."
       }
     ],
     "examples": [
       "@pgx",
       "@pgx help",
-      "@pgx build=grch38"
+      "@pgx genes=all",
+      "@pgx engine=dictionary"
     ],
     "notes": [
-      "Detection is deterministic (coordinate match + genotype); the drug recommendations come live from the external PGx server (BioMCP / CPIC / PharmGKB).",
-      "Uses a single-defining-SNP model and covers the curated CPIC Level A variant set only; it is not a full star-allele caller.",
+      "Detection is deterministic; star-allele definitions are fetched live from the CPIC REST API (api.cpicpgx.org) and drug recommendations live from the external PGx server (BioMCP / CPIC / PharmGKB).",
+      "Lightweight diplotype inference (no phasing / no CNV-SV): accurate for single/few-SNP star alleles; genes needing copy-number or phasing (e.g. CYP2D6) are limited and flagged.",
       "Uses the active VCF source by default."
     ]
   },
